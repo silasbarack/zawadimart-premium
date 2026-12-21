@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, PackageCheck, Plus, Search, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, LayoutGrid, PackageCheck, Plus, Search, ShieldCheck } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorText } from './api';
 import { usePageTitle } from './page';
@@ -10,7 +10,7 @@ import {
   Breadcrumb, Empty, OrderDetails, PAYMENT_LABELS, PAYMENT_STATUS_LABELS, STATUS_LABELS, formatDate,
 } from './App';
 
-const TABS = [['overview', 'Overview'], ['orders', 'Orders'], ['products', 'Products'], ['customers', 'Customers']];
+const TABS = [['overview', 'Overview'], ['orders', 'Orders'], ['products', 'Products'], ['categories', 'Categories'], ['customers', 'Customers']];
 const ORDER_STATUSES = ['pending_payment', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'];
 // Mirrors the API's allowed transitions so only valid next steps are offered.
 const NEXT_STATUSES = {
@@ -105,6 +105,7 @@ export default function AdminPage({ user }) {
         ? <OrderAdmin number={params.get('order')} back={() => go({ tab: 'orders', status: params.get('status') || '' })} />
         : <OrdersList params={params} go={go} />)}
       {tab === 'products' && <ProductsAdmin />}
+      {tab === 'categories' && <CategoriesAdmin />}
       {tab === 'customers' && <CustomersAdmin currentUserId={user.id} />}
     </main>
   );
@@ -414,6 +415,112 @@ function ProductForm({ product, categories, onDone }) {
         <button type="button" className="admin-btn" onClick={() => onDone(false)}>Cancel</button>
       </div>
       <p className="admin-muted">Shoppers see changes the next time they load the store.</p>
+    </form>
+  );
+}
+
+const EMPTY_CATEGORY = { slug: '', name: '', short: '', icon: '', image: '', sortOrder: '' };
+
+function CategoriesAdmin() {
+  const { refreshCategories } = useCatalog();
+  const [editing, setEditing] = useState(null);
+  const { data, error, loading, reload } = useApi('/categories');
+  const changed = () => { reload(); refreshCategories(); };
+
+  const remove = async (category) => {
+    if (!window.confirm(`Delete the "${category.name}" category? This cannot be undone.`)) return;
+    try { await api(`/admin/categories/${encodeURIComponent(category.slug)}`, { method: 'DELETE' }); changed(); } catch (err) { window.alert(errorText(err)); }
+  };
+
+  if (editing) {
+    return <CategoryForm category={editing} onDone={(saved) => { setEditing(null); if (saved) changed(); }} />;
+  }
+
+  return (
+    <section className="form-card admin-section">
+      <div className="admin-toolbar">
+        <p className="admin-muted">Categories appear in the store menu and on the home page, in this order.</p>
+        <button className="primary admin-add" onClick={() => setEditing(EMPTY_CATEGORY)}><Plus size={16} />Add category</button>
+      </div>
+      {error && <div className="error">{error}</div>}
+      {loading && !data ? <Loading /> : data && (!data.items.length ? <p className="admin-muted">No categories yet.</p> : (
+        <div className="admin-table-wrap">
+          <table className="admin-table">
+            <thead><tr><th>Category</th><th>Menu label</th><th>Link</th><th>Live products</th><th /></tr></thead>
+            <tbody>
+              {data.items.map((c) => (
+                <tr key={c.slug}>
+                  <td><span className="admin-product">{c.image ? <img src={c.image} alt="" /> : <span className="admin-noimg">{c.icon || <LayoutGrid size={18} />}</span>}<span><b>{c.icon ? `${c.icon} ` : ''}{c.name}</b></span></span></td>
+                  <td>{c.short}</td>
+                  <td><Link to={`/category/${c.slug}`}>/category/{c.slug}</Link></td>
+                  <td>{c.productCount ?? 0}</td>
+                  <td className="admin-row-actions">
+                    <button className="admin-btn" onClick={() => setEditing(c)}>Edit</button>
+                    <button className="admin-btn" onClick={() => remove(c)}>Delete</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function CategoryForm({ category, onDone }) {
+  const isNew = !category.slug;
+  const [form, setForm] = useState({ ...EMPTY_CATEGORY, ...category, icon: category.icon ?? '', image: category.image ?? '', sortOrder: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const field = (key) => ({ value: form[key], onChange: (e) => setForm((f) => ({ ...f, [key]: e.target.value })) });
+  // Suggests a link name from the category name until the admin types their own.
+  const [slugTouched, setSlugTouched] = useState(false);
+  const autoSlug = (name) => name.toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError('');
+    const body = { name: form.name, short: form.short, icon: form.icon, image: form.image };
+    if (form.sortOrder !== '') body.sortOrder = form.sortOrder;
+    if (isNew) {
+      body.slug = form.slug;
+      for (const key of ['icon', 'image']) if (body[key] === '') delete body[key];
+    }
+    try {
+      await api(isNew ? '/admin/categories' : `/admin/categories/${encodeURIComponent(category.slug)}`, { method: isNew ? 'POST' : 'PATCH', body });
+      onDone(true);
+    } catch (err) {
+      setError(errorText(err)); setBusy(false);
+    }
+  };
+
+  return (
+    <form className="form-card admin-section admin-form" onSubmit={save}>
+      <button type="button" className="admin-btn" onClick={() => onDone(false)}><ArrowLeft size={16} />All categories</button>
+      <h2>{isNew ? 'Add category' : `Edit ${category.name}`}</h2>
+      <div className="admin-form-layout">
+        <div className="form-grid">
+          <label className="wide">Name<input required minLength={2} maxLength={80} value={form.name} onChange={(e) => {
+            const name = e.target.value;
+            setForm((f) => ({ ...f, name, ...(isNew && !slugTouched ? { slug: autoSlug(name) } : {}) }));
+          }} /></label>
+          <label>Menu label<input required maxLength={40} placeholder="Short name, e.g. Phones" {...field('short')} /></label>
+          <label>Link name{isNew
+            ? <input required maxLength={60} pattern="[a-z0-9]+(-[a-z0-9]+)*" title="Lowercase letters, numbers and dashes" value={form.slug} onChange={(e) => { setSlugTouched(true); setForm((f) => ({ ...f, slug: e.target.value })); }} />
+            : <input value={category.slug} disabled />}</label>
+          <label>Icon (optional)<input maxLength={16} placeholder="An emoji, e.g. 📱" {...field('icon')} /></label>
+          <label>Position (optional)<input type="number" step="1" inputMode="numeric" placeholder={isNew ? 'Lower numbers show first' : 'Leave blank to keep'} {...field('sortOrder')} /></label>
+          <label className="wide">Image URL (optional)<input type="url" placeholder="https://…" {...field('image')} /></label>
+        </div>
+        <div className="admin-preview">{form.image ? <img src={form.image} alt="Preview" /> : <span className="admin-noimg">{form.icon || <LayoutGrid size={32} />}</span>}<small>Image preview</small></div>
+      </div>
+      {isNew && <p className="admin-muted">Shoppers will find it at /category/{form.slug || '…'}. The link name can't be changed later.</p>}
+      {error && <div className="error">{error}</div>}
+      <div className="admin-actions">
+        <button className="primary" disabled={busy} aria-busy={busy}>{busy ? <ButtonSpinner label="Saving" /> : isNew ? 'Add category' : 'Save changes'}</button>
+        <button type="button" className="admin-btn" onClick={() => onDone(false)}>Cancel</button>
+      </div>
     </form>
   );
 }
