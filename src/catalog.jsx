@@ -34,10 +34,16 @@ export function CatalogProvider({ children }) {
     return () => { cancelled = true; };
   }, []);
 
+  // Lets the admin pages pick up category changes without a full reload.
+  const refreshCategories = () => api('/categories')
+    .then((result) => setCatalog((current) => ({ ...current, categories: result.items })))
+    .catch(() => {});
+
   const value = useMemo(() => {
     const byId = new Map(catalog.products.map((product) => [product.id, product]));
     return {
       ...catalog,
+      refreshCategories,
       getProduct: (id) => byId.get(Number(id)),
       getCategory: (slug) => catalog.categories.find((category) => category.slug === slug),
     };
